@@ -25,16 +25,16 @@ import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 import requests
 from dotenv import load_dotenv
 
 load_dotenv()
 
-BASE_URL = os.environ.get("V1_BASE_URL", "https://api.xdr.trendmicro.com")
+BASE_URL: str = os.environ.get("V1_BASE_URL", "https://api.xdr.trendmicro.com")
 
-COLUMNS = [
+COLUMNS: list[str] = [
     "Device name", "Operating system", "IP address", "Last User", "Last detected",
     "Data source", "Vulnerability ID", "Status", "OS/Application",
     "Global exploit potential", "Prevention rule", "Published", "CVSS score",
@@ -64,7 +64,7 @@ FIELD_MAP: dict[str, dict[str, list[str]]] = {
 }
 
 # Equivalencias documentadas API -> consola (el resto se deja tal cual)
-EXPLOIT_LABEL = {"high": "Actively exploited", "medium": "High"}
+EXPLOIT_LABEL: dict[str, str] = {"high": "Actively exploited", "medium": "High"}
 
 
 def os_or_app(cve: dict) -> str | None:
@@ -86,7 +86,7 @@ def prevention_rules(cve: dict) -> str | None:
 
 def mitigation_options(cve: dict) -> str | None:
     mo = cve.get("mitigationOption") or {}
-    parts = []
+    parts: list[str] = []
     win = mo.get("windowsRemediations") or {}
     kbs = [k.get("kbId") for k in win.get("minimalKbs") or [] if k.get("kbId")]
     if kbs:
@@ -128,13 +128,13 @@ def flat(value: Any) -> Any:
 
 
 class ApiError(RuntimeError):
-    def __init__(self, status: int, msg: str):
+    def __init__(self, status: int, msg: str) -> None:
         super().__init__(msg)
         self.status = status
 
 
 class V1Client:
-    def __init__(self, api_key: str, max_retries: int = 8, min_interval: float = 0.0):
+    def __init__(self, api_key: str, max_retries: int = 8, min_interval: float = 0.0) -> None:
         self.s = requests.Session()
         self.s.headers.update({
             "Authorization": f"Bearer {api_key}",
@@ -175,7 +175,8 @@ class V1Client:
     def paginate(self, path: str, params: dict, tmv1_filter: str | None = None) -> Iterator[dict]:
         """Sigue nextLink. El TMV1-Filter se reenvía igual en cada página."""
         headers = {"TMV1-Filter": tmv1_filter} if tmv1_filter else None
-        url, p = f"{BASE_URL}{path}", params
+        url: str | None = f"{BASE_URL}{path}"
+        p: dict | None = params
         while url:
             data = self.get(url, params=p, headers=headers)
             yield data
@@ -206,8 +207,12 @@ def load_risk_devices(cli: V1Client, sample_dir: Path | None) -> dict[str, dict]
 class Sink:
     """Escribe por lotes para no cargar 8,5 M de filas en memoria."""
 
-    def __init__(self, path: Path, fmt: str, batch: int = 200_000):
-        self.fmt, self.batch, self.rows, self.total = fmt, batch, [], 0
+    writer: Any  # pyarrow.parquet.ParquetWriter o csv.DictWriter, según fmt
+    fh: TextIO  # solo en CSV
+
+    def __init__(self, path: Path, fmt: str, batch: int = 200_000) -> None:
+        self.fmt, self.batch, self.total = fmt, batch, 0
+        self.rows: list[dict] = []
         if fmt == "parquet":
             import pyarrow as pa
             import pyarrow.parquet as pq
@@ -278,7 +283,7 @@ def main() -> None:
     risk = load_risk_devices(cli, sample_dir)
     print(f"    {len(risk)} dispositivos")
 
-    params = {"top": args.top, "cveDetectionStatus": args.detection_status}
+    params: dict[str, str] = {"top": args.top, "cveDetectionStatus": args.detection_status}
     pages = cli.paginate("/v3.0/asrm/vulnerableDevices", params, args.filter)
 
     if args.dump_sample:
@@ -288,7 +293,7 @@ def main() -> None:
         return
 
     print("2/2 Dispositivos con CVE (vulnerableDevices)…")
-    cutoff = None
+    cutoff: str | None = None
     if args.days:
         from datetime import datetime, timedelta, timezone
         cutoff = (datetime.now(timezone.utc) - timedelta(days=args.days)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -310,7 +315,7 @@ def export(pages: Iterator[dict], sink: Sink, risk: dict[str, dict], cutoff: str
             print(f"    totalCount (dispositivos): {page['totalCount']:,}")
         for dev in page.get("items", []):
             n_dev += 1
-            base = {col: flat(pick(dev, p)) for col, p in FIELD_MAP["device"].items()}
+            base: dict[str, Any] = {col: flat(pick(dev, p)) for col, p in FIELD_MAP["device"].items()}
             rd = risk.get(dev.get("id"), {})
             base.update({col: flat(pick(rd, p)) for col, p in FIELD_MAP["riskDevice"].items()})
             for cve in dev.get("cveRecords", []) or []:
